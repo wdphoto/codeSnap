@@ -1,4 +1,19 @@
+# macOS Finder metadata
 .DS_Store
+
+# Private project notes and tickets
+/.tank/
+
+# Local settings (keep example configuration trackable)
+.env
+.env.*
+!.env.example
+
+# Python environments, bytecode and test output
+.venv/
 __pycache__/
 *.py[cod]
-.venv/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
