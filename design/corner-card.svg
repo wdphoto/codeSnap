@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="500" viewBox="0 0 920 500" role="img" aria-labelledby="title desc">
+  <title id="title">codeSnap — a small live change card in the lower-right corner</title>
+  <desc id="desc">Static design study with illustrative data. The native sidebar stays on the left. A compact floating terminal sits at the bottom right of the current tab, leaving the agent’s prompt clear without resizing either pane. Since the 10:15 checkpoint, orchard has 124 text lines added, 38 removed, three new files, four modified files and one commit. Packages web and ui changed; web added zod as a runtime dependency.</desc>
+  <style>
+    text { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 14px; fill: #e3e9e6; }
+    .small { font-size: 12px; } .quiet { fill: #96a59f; } .faint { fill: #75837d; }
+    .add { fill: #acf0c3; } .sub { fill: #ffb6a9; }
+    .num { font-size: 22px; font-weight: 650; } .bold { font-weight: 650; }
+    .right { text-anchor: end; } .rule { stroke: #3a4440; }
+  </style>
+  <!-- Sidebar and both panes are Rex surfaces, not part of the proposed card. -->
+  <rect width="920" height="500" fill="#141918"/>
+  <rect x="10" y="12" width="900" height="444" rx="9" fill="#1b201e" stroke="#4c5852"/>
+  <path d="M19 13H187V455H19Q11 455 11 447V21Q11 13 19 13Z" fill="#232925"/>
+  <path class="rule" d="M187 13V455 M595 54V455 M188 54H909"/>
+  <text x="27" y="40" class="bold">Rex</text>
+  <text x="27" y="87" class="small quiet">WORKSPACE</text>
+  <rect x="20" y="101" width="155" height="28" rx="5" fill="#344039"/>
+  <text x="31" y="120">orchard</text>
+  <text x="31" y="155" class="quiet">notes</text>
+  <text x="202" y="39">orchard</text>
+  <text x="292" y="39" class="small quiet">feature/auth</text>
+  <text x="202" y="83" class="small quiet">AGENT</text>
+  <text x="612" y="83" class="small quiet">EDITOR  /  packages/ui/src/form.ts</text>
+  <text x="202" y="126" class="quiet">Updated the sign-in form.</text>
+  <text x="202" y="155" class="faint">Checking validation and tests…</text>
+  <text x="612" y="126" class="quiet">export function validate(input) {</text>
+  <text x="628" y="151" class="faint">return schema.parse(input)</text>
+  <text x="612" y="176" class="quiet">}</text>
+  <text x="202" y="435" class="quiet">›</text>
+  <path d="M218 424v14" stroke="#c6d4cd" stroke-width="2"/>
+
+  <!-- Allow room for a native Rex header; no sidebar slot or custom window controls. -->
+  <g transform="translate(395,24)">
+  <rect x="203" y="283" width="300" height="124" rx="7" fill="#101512"/>
+  <rect x="200" y="278" width="300" height="124" rx="7" fill="#26302a" stroke="#859b8d"/>
+  <text x="213" y="297" class="small bold">codeSnap · orchard</text>
+  <path d="M481 292h8" stroke="#a8b6ae"/>
+  <path d="M201 305h298" stroke="#4a574e"/>
+  <text x="213" y="332" class="add num">+124</text>
+  <text x="279" y="332" class="sub num">−38</text>
+  <text x="487" y="331" class="small quiet right">since 10:15</text>
+  <text x="213" y="359">3 new · 4 modified · 1 commit</text>
+  <text x="213" y="385" class="small quiet">web, ui</text>
+  <text x="487" y="385" class="small right">web: +zod (runtime)</text>
+  </g>
+
+  <text x="14" y="484" class="small quiet">DESIGN STUDY  /  illustrative data</text>
+  <text x="906" y="484" class="small quiet right">lower-right · in the current tab</text>
+</svg>

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="648" viewBox="0 0 1080 648" role="img" aria-labelledby="title desc">
+  <title id="title">codeSnap — a repository overview floating over a Rex terminal</title>
+  <desc id="desc">Illustration, not live data. The orchard worktree has 12,480 code lines across three packages. The selected boundary, apps/web, accounts for 8,140 lines. Its manifest declares a local UI package, zod at runtime and vite for development. Escape closes the overview without opening a tab.</desc>
+  <style>
+    text { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; fill: #e6eee9; font-size: 15px; }
+    .bg { fill: #76807d; } .dim { fill: #a5b3af; } .muted { fill: #bfcdc6; }
+    .accent { fill: #a5ebc3; } .key { fill: #e7d197; }
+    .cap { font-size: 12px; letter-spacing: 1.4px; } .sm { font-size: 13px; }
+    .num { font-size: 27px; font-weight: bold; } .bold { font-weight: bold; }
+    .end { text-anchor: end; } .rule { stroke: #3c4843; }
+  </style>
+
+  <!-- The tab and its terminal are still there behind the transient layer. -->
+  <rect width="1080" height="648" rx="12" fill="#131817"/>
+  <path d="M0 46H1080 M540 46V648" stroke="#333c38"/>
+  <text class="bg sm" x="25" y="29">Rex   /   studio</text>
+  <text class="muted sm" x="205" y="29">orchard</text>
+  <path d="M200 44h67" stroke="#709c85" stroke-width="2"/>
+  <g opacity=".57">
+    <text class="bg" x="25" y="86">$ git status --short</text>
+    <text class="bg" x="25" y="116"> M apps/web/src/index.ts</text>
+    <text class="bg" x="25" y="158">orchard %</text>
+    <text class="bg" x="565" y="86">packages/ui/src/button.ts</text>
+    <text class="bg sm" x="565" y="602">NORMAL                                      18:4</text>
+  </g>
+
+  <!-- A single terminal surface: text, rules and selection also work without color. -->
+  <rect x="125" y="102" width="840" height="468" rx="10" fill="#080d0b" opacity=".65"/>
+  <rect x="120" y="91" width="840" height="470" rx="9" fill="#202823" stroke="#829d8d" stroke-width="1.5"/>
+  <text class="bold" x="144" y="117">codeSnap</text>
+  <text class="dim sm end" x="936" y="117">repository overview</text>
+  <path class="rule" d="M121 130h838"/>
+
+  <text class="num" x="144" y="166">orchard</text>
+  <text class="accent" x="287" y="165">main</text>
+  <text class="dim" x="144" y="190">~/src/orchard</text>
+  <text class="dim sm end" x="936" y="189">worktree · tracked + unignored</text>
+
+  <g class="cap">
+    <text class="dim cap" x="144" y="222">CODE LOC</text>
+    <text class="dim cap" x="356" y="222">SOURCE FILES</text>
+    <text class="dim cap" x="556" y="222">PACKAGES</text>
+    <text class="dim cap" x="748" y="222">EXTERNAL NAMES</text>
+  </g>
+  <text class="accent num" x="144" y="254">12,480</text>
+  <text class="num" x="356" y="254">108</text>
+  <text class="num" x="556" y="254">3</text>
+  <text class="num" x="748" y="254">16</text>
+  <rect x="144" y="272" width="618" height="5" fill="#98d9b3"/>
+  <rect x="764" y="272" width="133" height="5" fill="#8fb5d8"/>
+  <rect x="899" y="272" width="37" height="5" fill="#e7d197"/>
+  <text class="muted sm" x="144" y="300">TypeScript 78%    CSS 17%    Shell 5%</text>
+  <path class="rule" d="M144 318h792 M516 334v154"/>
+
+  <text class="dim cap" x="144" y="349">PACKAGE BOUNDARIES</text>
+  <text class="dim cap end" x="492" y="349">CODE LOC</text>
+  <rect x="139" y="361" width="361" height="30" rx="3" fill="#32493b"/>
+  <text class="accent bold" x="146" y="382">› apps/web</text>
+  <text class="accent bold end" x="492" y="382">8,140</text>
+  <text x="165" y="415">packages/ui</text>
+  <text class="end" x="492" y="415">3,120</text>
+  <text x="165" y="448">packages/tokens</text>
+  <text class="end" x="492" y="448">1,220</text>
+
+  <text class="dim cap" x="538" y="349">APPS/WEB DECLARES</text>
+  <text x="538" y="382">@orchard/ui</text><text class="dim sm" x="710" y="382">workspace:*</text><text class="accent sm end" x="936" y="382">local</text>
+  <text x="538" y="415">zod</text><text class="dim sm" x="710" y="415">^4.0</text><text class="muted sm end" x="936" y="415">runtime</text>
+  <text x="538" y="448">vite</text><text class="dim sm" x="710" y="448">^7.0</text><text class="muted sm end" x="936" y="448">dev</text>
+  <text class="dim sm" x="538" y="483">from apps/web/package.json</text>
+
+  <path class="rule" d="M121 510h838"/>
+  <text class="muted sm" x="144" y="540"><tspan class="key">↑↓</tspan> boundary</text>
+  <text class="muted sm" x="292" y="540"><tspan class="key">↵</tspan> evidence</text>
+  <text class="muted sm" x="426" y="540"><tspan class="key">p</tspan> project</text>
+  <text class="muted sm" x="552" y="540"><tspan class="key">r</tspan> refresh</text>
+  <text class="muted sm end" x="936" y="540"><tspan class="key">Esc / q</tspan> close</text>
+
+  <text class="bg cap" x="25" y="626">DESIGN STUDY  /  ILLUSTRATIVE DATA</text>
+</svg>
