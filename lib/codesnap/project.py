@@ -5,10 +5,12 @@ from pathlib import Path
 import re
 import stat
 
+from .packages import nearest_package
 from .scope import MAX_FILE, Problem, checked_path, file_stamp, regular
 
 
 READ_BUDGET = 32 * 1024 * 1024
+FOLDER_DEPTH = 3  # a shallow overview, not a listing of every directory or file
 # These are file types, not parsers: source LOC includes comments and blanks.
 SOURCE = {ext: lang for lang, extensions in {
     'Python': 'py pyi pyw', 'JavaScript': 'js jsx cjs mjs', 'TypeScript': 'ts tsx cts mts',
@@ -51,7 +53,7 @@ def measure(path, data):
     # Exclude NUL-bearing files and binary control bytes in the prefix. No text decoding needed.
     if b'\0' in data or re.search(rb'[\x01-\x08\x0e-\x1f\x7f]', data[:8192]):
         return None
-    # Count CRLF once, bare CR or LF once, and a final unterminated line. No decoding.
+    # CRLF is one line ending; an unterminated last line still counts.
     loc = data.count(b'\n')
     if b'\r' in data:
         loc += data.count(b'\r') - data.count(b'\r\n')
@@ -72,28 +74,39 @@ class Size:
         self.files += 1
 
 
+def size_groups():
+    return defaultdict(Size)
+
+
 @dataclass
 class Overview:
     total: Size = field(default_factory=Size)
-    languages: dict = field(default_factory=lambda: defaultdict(Size))
-    folders: dict = field(default_factory=lambda: defaultdict(Size))
-    packages: dict = field(default_factory=lambda: defaultdict(Size))
+    languages: dict = field(default_factory=size_groups)
+    folders: dict = field(default_factory=size_groups)  # top-level partition, including root files
+    packages: dict = field(default_factory=size_groups)
     excluded: Counter = field(default_factory=Counter)
     issues: list = field(default_factory=list)
+    subfolders: dict = field(default_factory=lambda: defaultdict(size_groups))  # parent path -> children
 
-
-def nearest_package(path, roots):
-    """Parents are innermost first. A root manifest owns paths under '.'."""
-    return next((str(parent) for parent in path.parents if parent in roots), None)
+    def count_folder(self, path, lines, source):
+        parts = path.parts[:-1]
+        if not parts:
+            self.folders['(root files)'].add(lines, source)
+            return
+        parent = ''
+        for part in parts[:FOLDER_DEPTH]:
+            groups = self.subfolders[parent] if parent else self.folders
+            name = part + '/'
+            groups[name].add(lines, source)
+            parent += name
 
 
 class ProjectScanner:
     def __init__(self):
         self.cache = {}  # in memory, per open card; metadata and counts, never file contents
 
-    def scan(self, root, inventory, manifests):
+    def scan(self, root, inventory, package_roots):
         view = Overview(issues=list(inventory.issues))
-        boundaries = {Path(p).parent for p in manifests}
         remaining = READ_BUDGET
         skipped = Counter()
         cache = {}
@@ -131,12 +144,11 @@ class ProjectScanner:
                 continue
             language, loc, source = result
             rel = Path(name)
-            folder = rel.parts[0] + '/' if len(rel.parts) > 1 else '(root files)'
             view.total.add(loc, source)
             view.languages[language].add(loc, source)
-            view.folders[folder].add(loc, source)
-            if boundaries:
-                owner = nearest_package(rel, boundaries) or '(outside packages)'
+            view.count_folder(rel, loc, source)
+            if package_roots:
+                owner = nearest_package(rel, package_roots) or '(outside packages)'
                 view.packages[owner].add(loc, source)
         view.issues.extend(f'{n} file(s) {why}' for why, n in sorted(skipped.items()))
         # Replace, don't extend: a warm card must forget files removed since its last scan.

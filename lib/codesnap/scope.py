@@ -49,7 +49,7 @@ def file_stamp(st):
 
 
 def regular(root, name, limit=MAX_FILE):
-    """Read only small regular files on this worktree (never devices, pipes or links)."""
+    """Read a size-limited regular file under root; a missing path returns None."""
     path = checked_path(root, name)
     try:
         mode = path.lstat().st_mode

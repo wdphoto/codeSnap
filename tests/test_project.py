@@ -11,7 +11,7 @@ else:  # discovery with -s tests, or direct execution
 from codesnap.project import Size, measure
 from codesnap.repo import Worktree
 from codesnap.scope import regular
-from codesnap.ui import card, details
+from codesnap.views import card, cells, overview, report
 
 
 class ProjectTests(WorktreeCase):
@@ -36,9 +36,13 @@ class ProjectTests(WorktreeCase):
         self.assertEqual(v.folders['src/'], Size(7, 6, 3)); self.assertEqual(v.excluded['binary'], 1)
         self.assertEqual(v.packages, {'.': Size(11, 6, 5), 'src/web': Size(3, 2, 2)})
         self.assert_reconciles(v); self.assertEqual(len(card(s)), 4); self.assertIn('14 LOC', card(s)[1])
-        rows, sections = details(s, ['A process'], False)
-        self.assertTrue(rows[sections['l']].startswith('PROJECT')); self.assertTrue(rows[sections['d']].startswith('DEPENDENCIES'))
-        self.assertTrue(rows[sections['p']].startswith('PROCESSES')); self.assertIn('BY FOLDER · top level', rows)
+        rows = report(s, ['A process'], False)
+        self.assertEqual(rows.count(card(s)[1]), 1)
+        self.assertEqual(rows.count(card(s)[2]), 1)
+        for label in ('Language', 'Folder', 'Package'):
+            self.assertTrue(any(row.startswith(label) and 'LOC' in row for row in rows))
+        self.assertIn('src/web/package.json', rows)
+        self.assertIn('A process', rows)
         self.put('src/api.py', 'staged\n'); self.git('add', 'src/api.py'); self.put('src/api.py', 'now\ntwo\n')
         (self.root/'README.md').unlink(); self.put('src/new.lua', 'a\nb\nc\n')
         self.git('rm', '--cached', 'bin/check')  # counted once despite index deletion
@@ -64,6 +68,50 @@ class ProjectTests(WorktreeCase):
         self.assertEqual(v.excluded['link, special file or submodule'], 3)
         self.assertEqual(s['packages']['pkg/package.json'], {'runtime:local': '1'})
         self.assertIn('5 LOC', card(s)[1]); self.assertIn('unavailable', card(s)[2])
+
+    def test_folder_tree_precedes_languages_and_counts_subtrees(self):
+        self.put('src/api/v1/internal/routes.py', 'x\n' * 4)
+        self.put('src/api/info.md', 'notes\n'); self.put('src/tool.py', 'run\n')
+        self.put('src/ui/view.js', 'x\n' * 2); self.put('docs/api/help.md', 'x\n' * 2)
+        self.put('README.md', 'root\n'); self.put('src/only-binary/image', b'\0x')
+        w = Worktree(self.root); snap = w.snapshot(); view = snap['project']
+        self.assertEqual(view.total, Size(11, 7, 6)); self.assert_reconciles(view)
+        self.assertEqual(view.subfolders['src/']['api/'], Size(5, 4, 2))
+        self.assertEqual(view.subfolders['docs/']['api/'], Size(2, 0, 1))
+        expected = [('├─ src/', 8, 4), ('│  ├─ api/', 5, 2), ('│  │  └─ v1/', 4, 1),
+                    ('│  └─ ui/', 2, 1), ('├─ docs/', 2, 1), ('│  └─ api/', 2, 1), ('└─ (root files)', 1, 1)]
+        for width in (None, 52):  # plain report and live overview
+            rows, headings = overview(snap, [], False, width)
+            folder, language = headings['Folder'], headings['Language']
+            self.assertLess(folder, language)
+            tree = rows[folder + 1:language - 1]
+            self.assertEqual(len(tree), len(expected))  # no binaries, filenames or fourth level
+            for row, (label, lines, files) in zip(tree, expected):
+                self.assertTrue(row.startswith(label), row)
+                self.assertEqual(row[len(label):].split()[:2], [str(lines), str(files)])
+        (self.root / 'src/ui/view.js').unlink()
+        self.assertNotIn('ui/', w.snapshot()['project'].subfolders['src/'])
+
+    def test_single_top_folder_keeps_children_visible_in_a_narrow_pane(self):
+        self.put('src/資料ツールと機能/lib/tool.py', 'one\n')
+        rows, headings = overview(Worktree(self.root).snapshot(), [], False, width=21)
+        tree = rows[headings['Folder']:headings['Language'] - 1]
+        self.assertEqual(len(tree), 4)  # header, src/, its child, and lib/
+        self.assertTrue(tree[2].startswith('   └─ 資料') and '…' in tree[2])
+        self.assertTrue(tree[3].startswith('      └─ lib/'))
+        self.assertTrue(all(cells(row) <= 21 for row in tree))
+
+    def test_manifest_cache_has_its_own_read_budget(self):
+        self.put('a/package.json', '{}'); self.put('b/package.json', '{}')
+        tree = Worktree(self.root)
+        with patch('codesnap.packages.MANIFEST_BUDGET', 2):
+            first = tree.snapshot()
+            self.assertEqual(set(first['packages']), {'a/package.json'})
+            self.assertEqual(first['project'].total.files, 2)
+            self.assertIn('Package read budget reached (1 skipped)', first['issues'])
+            second = tree.snapshot()  # cached a leaves the budget for b
+            self.assertEqual(set(second['packages']), {'a/package.json', 'b/package.json'})
+            self.assertFalse(second['issues'])
 
     def test_cache_budget_partial_and_recovery(self):
         self.put('a.py', 'one\n'); self.put('b.py', 'two\n'); w = Worktree(self.root)

@@ -38,6 +38,7 @@ def leaf_rect(node, block_id):
 
 
 def centered_bounds(window, origin, size):
+    """Resize within the origin's current rect. The Lua action handles initial placement."""
     if not origin:
         raise Problem('Reload the codeSnap action and reopen: no originating block ID')
     for layer in window.get('layers', []):

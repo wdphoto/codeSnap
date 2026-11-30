@@ -10,7 +10,7 @@ else:
     from worktree_case import WorktreeCase
 from codesnap.repo import Worktree, unpack_diff
 from codesnap.scope import GitListing, Problem
-from codesnap.ui import card
+from codesnap.views import card
 
 
 class ChangeListingTests(WorktreeCase):

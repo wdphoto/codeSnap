@@ -1,4 +1,5 @@
 from concurrent.futures import Future
+import curses
 import json
 from pathlib import Path
 import unittest
@@ -8,10 +9,12 @@ if __package__:
     from .worktree_case import WorktreeCase
 else:  # discovery with -s tests, or direct execution
     from worktree_case import WorktreeCase
-from codesnap.project import Overview
-from codesnap.repo import Problem, Worktree
+from codesnap.project import Overview, Size
+from codesnap.repo import Worktree
+from codesnap.scope import Problem
 from codesnap.rex import Context, LABEL, TERMINAL
-from codesnap.ui import card, clean, details, interactive
+from codesnap.ui import interactive
+from codesnap.views import card, cells, clean, report, size_table
 
 
 class RepoTests(WorktreeCase):
@@ -46,14 +49,28 @@ class RepoTests(WorktreeCase):
         self.put('apps/web/src/run.js','work\n'); self.put('lib/package.json','{"peerDependencies":{"c":"1"}}')
         s=w.snapshot(); self.assertEqual(s['touched'],['apps/web','lib'])
         self.assertIn(('apps/web/package.json','~','runtime:a'),s['deps_changed']); self.assertIn(('lib/package.json','+','peer:c'),s['deps_changed'])
-        self.assertIn('  dev  b  3', details(s,['pane process'],False)[0]); w.review(); s=w.snapshot()
+        self.assertIn('  dev  b  3', report(s,['pane process'],False)); w.review(); s=w.snapshot()
         self.assertEqual(s['deps_changed'],[]); self.assertEqual(s['modified'],0)
-        self.put('apps/web/package.json','{'); s=w.snapshot(); self.assertTrue(s['issues']); self.assertFalse(s['deps_changed'])
+        self.put('apps/web/package.json','{'); s=w.snapshot()
+        self.assertIn('Cannot read apps/web/package.json', s['issues'])
+        self.assertFalse(s['deps_changed'])
+        self.assertNotIn('partial', card(s)[2])  # the Git line counts are complete
+
+    def test_removed_manifest_owns_changes_but_not_current_loc(self):
+        self.git('init', '-q')
+        self.put('pkg/package.json', '{"dependencies":{"beans":"^1"}}'); self.commit()
+        tree = Worktree(self.root)
+        (self.root / 'pkg/package.json').unlink()
+        self.put('pkg/app.py', 'run\n')
+        snap = tree.snapshot()
+        self.assertEqual(snap['project'].packages, {})
+        self.assertEqual(snap['touched'], ['pkg'])
+        self.assertEqual(snap['deps_changed'], [('pkg/package.json', '-', 'runtime:beans')])
 
     def test_plain_folder_dependencies_no_fake_git(self):
         self.put('package.json','{"optionalDependencies":{"db":"2"}}'); s=Worktree(self.root).snapshot()
         self.assertFalse(s['git']); self.assertNotIn('added',s); self.assertEqual(len(card(s)),4)
-        self.assertIn('  optional  db  2',details(s,[],False)[0]);self.assertFalse(self.state.exists())
+        self.assertIn('  optional  db  2',report(s,[],False));self.assertFalse(self.state.exists())
 
     def test_untracked_budget_applies_to_each_remaining_read(self):
         self.git('init', '-q')
@@ -64,6 +81,7 @@ class RepoTests(WorktreeCase):
             # Only a and c fit. b is still a new file, not a four-byte read on a one-byte budget.
             self.assertEqual((snap['new'], snap['added']), (3, 2))
             self.assertTrue(any('Partial totals' in issue for issue in snap['issues']))
+            self.assertIn('partial', card(snap)[2])
             with self.assertRaises(Problem):
                 tree.review()
 
@@ -86,7 +104,9 @@ class RepoTests(WorktreeCase):
         tree = Worktree(self.root)
         self.git('checkout', '-q', '--orphan', 'separate-history')
         self.put('a', 'unrelated\n'); self.commit()
-        self.assertIsNone(tree.snapshot()['commits'])
+        snap = tree.snapshot()
+        self.assertIsNone(snap['commits'])
+        self.assertIn('history diverged', card(snap)[3])
 
     def test_mark_refused_without_replacing_on_partial(self):
         self.git('init','-q'); self.put('ref','data\n'); self.commit(); w=Worktree(self.root); old=w.mark_path.read_bytes()
@@ -159,14 +179,18 @@ class RexTests(unittest.TestCase):
 
 
 class RefreshTests(unittest.TestCase):
-    def drive(self, events, *interval):
+    def drive(self, events, *interval, snapshot=None, size=(12, 80)):
         # Ready futures and a simulated curses clock: test a minute of idle time
         # without sleeping or depending on the speed of Git/the terminal.
         repo, ctx, screen = Mock(), Mock(), Mock()
         repo.root = Path('/demo')
-        repo.snapshot.return_value = dict(repo='demo', git=False, project=Overview(), packages={}, issues=[], deps_changed=[])
-        ctx.processes.return_value = []
-        screen.getmaxyx.return_value = (12, 80)
+        repo.snapshot.return_value = snapshot or dict(repo='demo', git=False, project=Overview(), packages={}, issues=[], deps_changed=[])
+        ctx.processes.return_value = ['pane process']
+        screen.getmaxyx.return_value = size
+        frame = {}
+        self.frames = []
+        screen.erase.side_effect = frame.clear
+        screen.addstr.side_effect = lambda y, x, value, attr: frame.__setitem__(y, value)
         events = iter(events)
         waits = []
         clock = 0
@@ -178,12 +202,13 @@ class RefreshTests(unittest.TestCase):
                 clock += ms / 1000
                 return -1
             waits.append(ms)
+            self.frames.append('\n'.join(frame[y] for y in sorted(frame)))
             event = next(events)
             if event is None:  # let a scheduled deadline elapse
                 self.assertGreater(ms, 0)
                 clock += ms / 1000
                 return -1
-            return ord(event)
+            return ord(event) if isinstance(event, str) else event
 
         def finished(fn, *args):
             future = Future()
@@ -203,14 +228,63 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(all(abs(ms - 60000) <= 1 for ms in waits), waits)
         ctx.processes.assert_not_called()
 
+    def test_expansion_is_one_overview_and_escape_always_collapses(self):
+        n = Size(25, 25, 3)
+        view = Overview(n, {'Python': n}, {'src/': n}, {'lib': n})
+        snap = dict(repo='demo', git=True, project=view, initial=True, base='a1234567',
+                    added=2, removed=0, new=0, modified=1, deleted=0, commits=0,
+                    packages={'lib/package.json': {}}, issues=[], deps_changed=[])
+        _, ctx, _ = self.drive(['\n', '\t', 'p', '\x1b', 'q'], 0, snapshot=snap, size=(32, 80))
+        compact, expanded, after_tab, after_jump, collapsed = self.frames
+        self.assertEqual(compact, collapsed)
+        self.assertEqual(len(compact.splitlines()), 4)
+        self.assertEqual(expanded.count('25 LOC'), 1)
+        self.assertEqual(expanded.count('+2 −0'), 1)
+        for item in ('Language: Python', 'Folder: src/', 'Package: lib', 'lib/package.json', 'pane process'):
+            self.assertIn(item, expanded)
+        # The whole report fits. Neither Tab nor a scroll shortcut replaces any content.
+        self.assertEqual(expanded, after_tab)
+        self.assertEqual(expanded, after_jump)
+        self.assertEqual(ctx.resize.call_args_list, [call(True), call(False)])
+        ctx.processes.assert_called_once_with(False)
+
+    def test_scrolling_crosses_headings_in_one_buffer(self):
+        packages = {f'{i:02}/package.json': {} for i in range(10)}
+        snap = dict(repo='demo', git=False, project=Overview(), packages=packages, issues=[], deps_changed=[])
+        _, ctx, _ = self.drive(['e', 'd', curses.KEY_UP, curses.KEY_NPAGE, 'p', curses.KEY_PPAGE, 'l', 'q'],
+                               0, snapshot=snap, size=(7, 32))
+        _, top, deps, up, down, end, preceding, start = self.frames
+        self.assertIn('Direct dependencies', deps)
+        self.assertIn('00/package.json', deps)
+        self.assertNotIn('pane process', deps)
+        self.assertNotEqual(deps, up)
+        self.assertIn('01/package.json', down)
+        self.assertNotIn('00/package.json', down)
+        self.assertIn('pane process', end)
+        self.assertRegex(preceding, r'\d\d/package\.json')  # one page up from processes is still the dependency list
+        self.assertNotIn('pane process', preceding)
+        self.assertEqual(start, top)
+        ctx.processes.assert_called_once_with(False)
+
+    def test_narrow_table_keeps_names_and_loc_in_view(self):
+        name = '資料' * 10
+        groups = {name: Size(2345, 234, 2)}
+        header, row = size_table('Folder', groups.items(), 2345, 18)
+        self.assertEqual(header.split(), ['Folder', 'LOC'])
+        self.assertTrue(row.startswith('資料') and row.endswith('2,345'))
+        self.assertLessEqual(cells(row), 18)
+        full_header, full_row = size_table('Folder', groups.items(), 2345, None)
+        self.assertIn(name, full_row)
+        self.assertIn('%LOC', full_header)
+
     def test_plain_mark_keeps_current_size_without_an_extra_scan(self):
         repo, _, _ = self.drive(['m', 'q'], 0)
         self.assertEqual(repo.snapshot.call_count, 1)
         repo.review.assert_not_called()
 
     def test_manual_mode_waits_for_keys_in_both_views(self):
-        repo, ctx, waits = self.drive(['e', 's', 'r', '\x1b', 'r', 'q'], 0)
-        self.assertEqual(waits, [-1] * 6)
+        repo, ctx, waits = self.drive(['e', 'p', 's', 'r', '\x1b', 'r', 'q'], 0)
+        self.assertEqual(waits, [-1] * 7)
         self.assertEqual(repo.snapshot.call_count, 3)  # launch and two r keys
         self.assertEqual(ctx.processes.call_args_list, [call(False), call(True), call(True)])
         repo.review.assert_not_called()

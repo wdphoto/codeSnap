@@ -127,12 +127,12 @@ def main():
                 bid, lid = open_card(refresh=0)
                 assert bid != old_bid and lid != old_lid
                 assert at(full_card)
-                press('enter', 'PROJECT · current files', 'BY LANGUAGE', '7 LOC', bounds=full_detail)
+                press('enter', '7 LOC', '+3 −0', 'Language', 'Python', bounds=full_detail)
                 press('d', 'sample-dep')
                 press('p', 'sleep')
                 assert 'Other /' not in capture()
                 press('s', 'Other /', 'entire originating session')
-                press('l', 'PROJECT · current files', '7 LOC')
+                press('l', '7 LOC', '+3 −0', 'Language')
                 cli('focus', '-s', sid, origin)  # simulate clicking back to the invoking pane
                 shortcut_close()  # it can still close the expanded, now unfocused card
 

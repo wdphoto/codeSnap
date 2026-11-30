@@ -10,35 +10,15 @@ import subprocess
 import tempfile
 import time
 
-from .project import ProjectScanner, nearest_package
-from .scope import (GIT_EXCLUDES, MAX_FILE, GitListing, Problem, allowed, checked_path,
-                    file_stamp, folder_inventory, git_argv, git_inventory, regular, require_path_slot)
+from .packages import ManifestScanner, declarations, dep_hashes, is_manifest, nearest_package
+from .project import ProjectScanner
+from .scope import (GIT_EXCLUDES, MAX_FILE, GitListing, Problem, allowed,
+                    folder_inventory, git_argv, git_inventory, regular, require_path_slot)
 
 
-MANIFEST_BUDGET = 4 * 1024 * 1024
 UNTRACKED_BUDGET = 16 * 1024 * 1024
 MAX_MARK_BYTES = 4_000_000
 MAX_DIRTY_FILES = 500
-SECTIONS = {'dependencies': 'runtime', 'devDependencies': 'dev',
-            'peerDependencies': 'peer', 'optionalDependencies': 'optional'}
-
-
-def declarations(data):
-    obj = json.loads(data)
-    if not isinstance(obj, dict):
-        raise ValueError('expected a JSON object')
-    deps = {}
-    for field, kind in SECTIONS.items():
-        items = obj.get(field, {})
-        if not isinstance(items, dict) or not all(isinstance(v, str) for v in items.values()):
-            raise ValueError('invalid ' + field)
-        deps.update({kind + ':' + k: v for k, v in items.items()})
-    return deps
-
-
-def dep_hashes(deps):
-    # Specifiers can be private URLs. Persist only the names/kinds and spec fingerprints.
-    return {k: hashlib.sha256(v.encode('utf-8', 'surrogatepass')).hexdigest() for k, v in deps.items()}
 
 
 def diff_binary(data):
@@ -112,10 +92,6 @@ def run_git(root, *args, optional=False, config=()):
     return None if p.returncode else p.stdout
 
 
-def paths(raw):
-    return [os.fsdecode(p) for p in raw.split(b'\0') if p]
-
-
 def unpack_diff(records, listing):
     """Git emits raw headers + paths first, then numstat fields. No renames or patches."""
     entries = iter(records)
@@ -171,7 +147,7 @@ class Worktree:
             raise Problem('source is not a directory')
         raw = run_git(self.root, 'rev-parse', '--show-toplevel', optional=True)
         self.git = bool(raw)
-        self.manifest_cache = {}
+        self.manifests = ManifestScanner()
         self.project = ProjectScanner()
         self.mark = self.history_error = None
         if not self.git:
@@ -192,7 +168,10 @@ class Worktree:
         self.mark_path = state/(key + '.json')
         # Git can otherwise invoke configured clean filters even during a diff.
         keys = run_git(self.root, 'config', '-z', '--name-only', '--get-regexp', r'^filter\..*\.(clean|process|required)$', optional=True) or b''
-        self.config = [v for k in paths(keys) for v in ('-c', k + ('=false' if k.endswith('.required') else '='))]
+        self.config = []
+        for key in os.fsdecode(keys).split('\0'):
+            if key:
+                self.config.extend(('-c', key + ('=false' if key.endswith('.required') else '=')))
         raw = regular(state, self.mark_path.name, MAX_MARK_BYTES)
         if raw is None:
             self.save(self.head(), {}, initial=True)
@@ -286,67 +265,33 @@ class Worktree:
             if size > MAX_FILE * 2 or line_count > 80000:
                 raise Problem('dirty checkpoint too large; previous mark kept')
             fp = fingerprint(data)
-            if fp and Path(path).name == 'package.json':
+            if fp and is_manifest(path):
                 try:
                     fp['dep_hashes'] = dep_hashes(declarations(data))
-                except (ValueError, UnicodeError):
-                    pass
+                except ValueError:
+                    pass  # still mark the file; no dependency baseline for an invalid manifest
             files[path] = fp
         if self.head() != head:
             raise Problem('HEAD moved; retry mark')
         self.save(head, files)
 
-    def packages(self, inventory):
-        names = sorted(n for n in inventory.names if n.rsplit('/', 1)[-1] == 'package.json')
-        result, issues, cache = {}, [], {}
-        remaining = MANIFEST_BUDGET
-        limited = 0
-        for path in names[:128]:
-            try:
-                st = checked_path(self.root, path).lstat()
-                key = (path, file_stamp(st))
-                if key in self.manifest_cache:
-                    result[path] = self.manifest_cache[key]
-                else:
-                    if st.st_size > remaining and st.st_size <= MAX_FILE:
-                        limited += 1
-                        continue
-                    data = regular(self.root, path, min(MAX_FILE, remaining))
-                    if data is None:
-                        continue
-                    remaining -= len(data)
-                    result[path] = declarations(data)
-                cache[key] = result[path]
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-            except (OSError, ValueError, RuntimeError, Problem):
-                issues.append('Cannot read ' + path)
-        self.manifest_cache = cache
-        if len(names) > 128:
-            issues.append('Package list limited to 128 manifests')
-        if limited:
-            issues.append(f'{limited} package manifests over the read budget')
-        if inventory.issues:
-            issues.append('Package list based on a partial inventory')
-        return result, issues
-
     def snapshot(self):
         inventory = git_inventory(self.root) if self.git else folder_inventory(self.root)
-        packages, issues = self.packages(inventory)
-        snap = {'repo': self.root.name, 'root': str(self.root), 'git': self.git,
-                'project': self.project.scan(self.root, inventory, packages),
+        packages, issues = self.manifests.scan(self.root, inventory)
+        roots = {Path(p).parent for p in packages}
+        snap = {'repo': self.root.name, 'git': self.git,
+                'project': self.project.scan(self.root, inventory, roots),
                 'packages': packages, 'issues': issues, 'touched': [], 'deps_changed': []}
         if self.history_error:
             snap['delta_error'] = self.history_error
         elif self.git:
             try:
-                self._delta(snap)
+                self._delta(snap, roots)
             except (OSError, Problem) as e:
                 snap['delta_error'] = str(e)
         return snap
 
-    def _delta(self, snap):
-        packages, issues = snap['packages'], snap['issues']
+    def _delta(self, snap, roots):
         base = self.mark['head']
         rows, skipped = self.changes(base)
         marked = self.mark['files']
@@ -366,40 +311,41 @@ class Worktree:
             else:
                 rows.pop(path, None)
         if skipped:
-            issues.append('Partial totals: %d unreadable/oversize paths' % skipped)
-        # A removed manifest is still a touched package boundary, even though it
-        # cannot own files in today's LOC table.
-        boundaries = {Path(p).parent for p in packages}
-        boundaries.update(p.parent for p in map(Path, rows) if p.name == 'package.json')
-        touched = set()
-        for path in rows:
-            owner = nearest_package(Path(path), boundaries)
-            if owner is not None:
-                touched.add(owner)
-            if Path(path).name != 'package.json':
-                continue
-            try:
-                if path in marked:
-                    before = {} if marked[path] is None else marked[path]['dep_hashes']
-                else:
-                    raw = self.blob(base, path)
-                    before = declarations(raw) if raw is not None else {}
-                if path not in packages and (self.root/path).exists():
-                    continue  # an unreadable manifest isn't a dependency removal
-                after = packages.get(path, {})
-                if path in marked:
-                    after = dep_hashes(after)
-                for dep in sorted(before.keys() | after.keys()):
-                    if before.get(dep) != after.get(dep):
-                        sign = '+' if dep not in before else '-' if dep not in after else '~'
-                        snap['deps_changed'].append((path, sign, dep))
-            except (KeyError, ValueError, UnicodeError, OSError, Problem):
-                issues.append('No dependency comparison for ' + path)
+            snap['delta_partial'] = True
+            snap['issues'].append(f'Partial totals: {skipped} unreadable/oversize paths')
+        self._package_delta(snap, rows, roots)
         head = self.head()
         commits = self.commits_since(base, head)
         branch = self.cmd('symbolic-ref', '--short', '-q', 'HEAD', optional=True)
         snap.update(branch=os.fsdecode(branch).strip() if branch else (head or 'unborn')[:8],
-                    base=base, initial=self.mark.get('initial', False), since=self.mark['time'], commits=commits, touched=sorted(touched),
+                    base=base, initial=self.mark.get('initial', False), since=self.mark['time'], commits=commits,
                     added=sum(r[1] for r in rows.values()), removed=sum(r[2] for r in rows.values()),
                     new=sum(r[0]=='A' for r in rows.values()), modified=sum(r[0]=='M' for r in rows.values()),
                     deleted=sum(r[0]=='D' for r in rows.values()))
+
+    def _package_delta(self, snap, rows, current_roots):
+        """Today's LOC uses readable manifests. A removed manifest can still own a change."""
+        manifests = [path for path in rows if is_manifest(path)]
+        roots = current_roots.union(Path(p).parent for p in manifests)
+        if not roots:
+            return
+        snap['touched'] = sorted({owner for path in rows
+                                  if (owner := nearest_package(Path(path), roots)) is not None})
+        marked, packages = self.mark['files'], snap['packages']
+        for path in manifests:
+            try:
+                if path not in packages and (self.root/path).exists():
+                    continue  # an unreadable manifest isn't a dependency removal
+                after = packages.get(path, {})
+                if path in marked:
+                    before = {} if marked[path] is None else marked[path]['dep_hashes']
+                    after = dep_hashes(after)  # dirty marks retain fingerprints, not specs
+                else:
+                    raw = self.blob(self.mark['head'], path)
+                    before = declarations(raw) if raw is not None else {}
+                for dep in sorted(before.keys() | after.keys()):
+                    if before.get(dep) != after.get(dep):
+                        sign = '+' if dep not in before else '-' if dep not in after else '~'
+                        snap['deps_changed'].append((path, sign, dep))
+            except (KeyError, ValueError, OSError, Problem):
+                snap['issues'].append('No dependency comparison for ' + path)
