@@ -113,6 +113,10 @@ def main():
                 (repo/'new.js').write_text('one\n')
                 wait_screen('+1 −0')  # periodic refresh while open
                 old_bid, old_lid, pid = bid, lid, helper_pid()
+                # README demo: both Enters go to the focused terminal, then the Rex shortcut closes it.
+                press('enter', 'Language', bounds=full_detail)
+                press('enter', '↵ details', bounds=full_card)
+                assert window()['focused_block_id'] == bid
                 shortcut_close()
 
                 def helper_gone():
@@ -185,7 +189,7 @@ def main():
                 wait_screen('+5 −0')
                 quit_card()
                 assert len(view()['windows'])==2 and window()['focused_block_id']==origin
-                print('PASS: Option+S closes the owned card (no minimized layer or helper), focused open, Enter expands without a click, focus returns on close, one-shot ownership, centered placement, project LOC vs delta, detail and process scopes.')
+                print('PASS: Option+S closes the owned card (no minimized layer or helper), focused open, Enter expands and collapses without a click, focus returns on close, one-shot ownership, centered placement, project LOC vs delta, detail and process scopes.')
             except Exception as e:
                 if 'bid' in locals():print('Card screen:',cli('capture','-s',sid,'-b',bid,'--trim',check=False).stdout)
                 if isinstance(e,subprocess.CalledProcessError):print('CLI stderr:',e.stderr)

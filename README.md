@@ -5,7 +5,7 @@ Press **⌥S** in [Rex](https://www.superlogical.com/rex) to see how big your cu
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="design/codesnap-still.svg">
   <source media="(prefers-color-scheme: dark)" srcset="design/codesnap-demo-dark.gif">
-  <img src="design/codesnap-demo.gif" alt="In Rex, Option+S opens codeSnap over a Pi session editing orchard: 26 lines, nine added and two removed. Enter expands the breakdown, Esc collapses it, and q returns to the same Pi session.">
+  <img src="design/codesnap-demo.gif" alt="In Rex, Option+S opens codeSnap over a Pi session editing orchard: 26 lines, nine added and two removed. Enter expands the overview; Enter again collapses it. Option+S closes the card and returns to Pi.">
 </picture>
 
 ## Requirements
@@ -29,6 +29,6 @@ Press **⌥S** in [Rex](https://www.superlogical.com/rex) to see how big your cu
    rex config check && rex config reload
    ```
 
-4. Press **⌥S** in a project pane. The card opens over that pane; press **Enter** to expand it or **⌥S** again to close it.
+4. Press **⌥S** in a project pane. The card opens with keyboard focus. Press **Enter** to expand it and **Enter** again to collapse it. **⌥S** closes the card from any pane in the same Rex tab.
 
 Prefer the command palette without a shortcut? In step 2, use `rex/codesnap.lua` instead of `rex/option-s.lua`, then choose **codeSnap: Toggle Change Card** after reloading.

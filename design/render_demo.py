@@ -45,9 +45,9 @@ def storyboard():
     for expand, delay in ((.25, 7), (.8, 8), (1, 300)):
         yield Frame('Enter', 'Expand the overview', delay, expand)
     for expand, delay in ((.75, 7), (.2, 8), (0, 160)):
-        yield Frame('Esc', 'Return to the snapshot', delay, expand)
+        yield Frame('Enter', 'Collapse the overview', delay, expand)
     for alpha, delay in ((.7, 7), (.3, 7), (0, 180)):
-        yield Frame('q', 'Return to Pi', delay, opacity=alpha)
+        yield Frame('⌥S', 'Close the card', delay, opacity=alpha)
 
 
 LIGHT = dict(page='#ffffff', pane='#f5f6fa', rail='#e5e8ef', bar='#edf0f5', selection='#d5dbe8',
