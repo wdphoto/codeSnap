@@ -1,6 +1,5 @@
 """Rebuild the README media: python3 -B design/render_demo.py (macOS sips + FFmpeg)."""
 from dataclasses import dataclass
-from datetime import datetime
 from html import escape
 from pathlib import Path
 from string import Template
@@ -18,7 +17,7 @@ FRAME_SVG = Template((DESIGN / 'demo-frame.svg.in').read_text(encoding='utf-8'))
 
 
 # An illustrated four-file worktree, formatted by the same views as the live TUI.
-def snapshot(reviewed=False):
+def snapshot():
     view = Overview()
     for name, lang, lines in [('src/harvest.ts', 'TypeScript', 10), ('src/lib/summary.ts', 'TypeScript', 5),
                               ('orchard.json', 'JSON', 8), ('README.md', 'Markdown', 3)]:
@@ -26,9 +25,8 @@ def snapshot(reviewed=False):
         view.total.add(lines, source)
         view.languages[lang].add(lines, source)
         view.count_folder(Path(name), lines, source)
-    return dict(repo='orchard', branch='main', git=True, project=view, base='2b302f3', initial=not reviewed,
-                since=datetime(2026, 1, 1, 16).timestamp(), added=0 if reviewed else 9, removed=0 if reviewed else 2,
-                new=int(not reviewed), modified=int(not reviewed), deleted=0, commits=0,
+    return dict(repo='orchard', branch='main', git=True, project=view, base='2b302f3', initial=True,
+                added=9, removed=2, new=1, modified=1, deleted=0, commits=0,
                 packages={}, deps_changed=[], issues=[], touched=[])
 
 
@@ -38,7 +36,6 @@ class Frame:
     action: str
     delay: int  # GIF centiseconds
     expand: float = 0  # 0 = four-line snapshot, 1 = expanded in place
-    reviewed: bool = False
     opacity: float = 1
 
 
@@ -49,9 +46,8 @@ def storyboard():
         yield Frame('Enter', 'Expand the overview', delay, expand)
     for expand, delay in ((.75, 7), (.2, 8), (0, 160)):
         yield Frame('Esc', 'Return to the snapshot', delay, expand)
-    yield Frame('m', 'Mark as reviewed', 295, reviewed=True)
     for alpha, delay in ((.7, 7), (.3, 7), (0, 180)):
-        yield Frame('q', 'Return to Pi', delay, reviewed=True, opacity=alpha)
+        yield Frame('q', 'Return to Pi', delay, opacity=alpha)
 
 
 LIGHT = dict(page='#ffffff', pane='#f5f6fa', rail='#e5e8ef', bar='#edf0f5', selection='#d5dbe8',
@@ -117,14 +113,14 @@ def scene(frame, snap, palette, adaptive=False):
 
 def render():
     frames = list(storyboard())
-    snaps = {reviewed: snapshot(reviewed) for reviewed in (False, True)}
+    snap = snapshot()
     with TemporaryDirectory() as directory:
         tmp = Path(directory)
         for filename, palette in [('codesnap-demo.gif', LIGHT), ('codesnap-demo-dark.gif', DARK)]:
             sequence = []
             for i, frame in enumerate(frames):
                 svg = tmp / 'frame.svg'
-                svg.write_text(scene(frame, snaps[frame.reviewed], palette), encoding='utf-8')
+                svg.write_text(scene(frame, snap, palette), encoding='utf-8')
                 png = f'{i:02}.png'
                 subprocess.run(['sips', '-s', 'format', 'png', svg, '--out', tmp/png], check=True, stdout=subprocess.DEVNULL)
                 sequence.extend([f'file {png}', 'option framerate 100', f'duration {frame.delay/100:.2f}'])
@@ -134,7 +130,7 @@ def render():
                             '-fps_mode', 'vfr', '-loop', '0', '-final_delay', str(frames[-1].delay), filename],
                            cwd=tmp, check=True)
         still = 'codesnap-still.svg'
-        (tmp/still).write_text(scene(frames[0], snaps[False], LIGHT, adaptive=True), encoding='utf-8')
+        (tmp/still).write_text(scene(frames[0], snap, LIGHT, adaptive=True), encoding='utf-8')
         for name in ('codesnap-demo.gif', 'codesnap-demo-dark.gif', still):
             (DESIGN/name).write_bytes((tmp/name).read_bytes())
 

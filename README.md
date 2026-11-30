@@ -5,7 +5,7 @@ Press **⌥S** in [Rex](https://www.superlogical.com/rex) to see how big your cu
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="design/codesnap-still.svg">
   <source media="(prefers-color-scheme: dark)" srcset="design/codesnap-demo-dark.gif">
-  <img src="design/codesnap-demo.gif" alt="In Rex, Option+S opens codeSnap over a Pi session editing orchard: 26 lines, nine added and two removed. Enter expands the breakdown; Esc collapses it. Pressing m marks the work reviewed: zero changes, still 26 lines. Pressing q returns to the same Pi session.">
+  <img src="design/codesnap-demo.gif" alt="In Rex, Option+S opens codeSnap over a Pi session editing orchard: 26 lines, nine added and two removed. Enter expands the breakdown, Esc collapses it, and q returns to the same Pi session.">
 </picture>
 
 ## Requirements
