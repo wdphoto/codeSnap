@@ -11,10 +11,11 @@ from . import __version__
 from .repo import Worktree
 from .rex import Context
 from .scope import Problem
-from .views import card, clean, clip, overview, report, title
+from .views import CARD_COLUMNS, breakdown_tables, card, cells, clean, clip, overview, overview_columns, report, title
 
 
 DEFAULT_REFRESH = 60
+RESIZE_SETTLE = .10  # coalesce a burst of PTY size changes
 
 
 def refresh_seconds(value):
@@ -33,7 +34,11 @@ def footer(is_git, scrollable, width):
     hints.extend(('r refresh', 's scope', 'q close'))
     while len(hints) > 1 and len('  ·  '.join(hints)) > width:
         hints.pop()
-    return '  ·  '.join(hints)
+    if len(hints) == 1 and scrollable:
+        for brief in ('Esc back · ↑↓', 'Esc ↑↓'):
+            if cells(brief) <= width:
+                return brief
+    return clip('  ·  '.join(hints), width)
 
 
 def process_rows(ctx, wide):
@@ -55,6 +60,8 @@ def interactive(screen, repo, ctx, refresh=DEFAULT_REFRESH):
     processes = None
     expanded = wide = request_mark = False
     next_scan = next_proc = offset = 0
+    fit_due, last_fit = math.inf, None
+    table_source, tables, detail_columns = None, {}, CARD_COLUMNS
     anchor = None
     last_snap = last_processes = last_layout = None
     notice = error = ''
@@ -68,6 +75,18 @@ def interactive(screen, repo, ctx, refresh=DEFAULT_REFRESH):
             except (Problem, OSError) as e:
                 note = 'Mark not saved: ' + str(e)
         return repo.snapshot(), note
+
+    def fit_request(details):
+        nonlocal table_source, tables, detail_columns
+        if not details:
+            return (width, height), CARD_COLUMNS
+        # Measure the whole snapshot once, not the page being scrolled or the
+        # latest process/dependency text. Enter can precede the first scan.
+        if snap and snap['project'] is not table_source:
+            table_source = snap['project']
+            tables = breakdown_tables(table_source)
+            detail_columns = overview_columns(tables)
+        return (width,), detail_columns
 
     def draw(y, value, attr=curses.A_NORMAL):
         if 0 <= y < height and columns:
@@ -106,13 +125,22 @@ def interactive(screen, repo, ctx, refresh=DEFAULT_REFRESH):
                 proc = pool.submit(process_rows, ctx, wide)
                 next_proc = math.inf
             height, width = screen.getmaxyx()
+            grid, target = fit_request(expanded)
+            if ctx.hosted and (grid, target) != last_fit:
+                last_fit, fit_due = (grid, target), now + RESIZE_SETTLE
+            if now >= fit_due:
+                fit_due = math.inf  # one attempt; never poll a missing origin or owner
+                try:
+                    ctx.resize(expanded, columns=target, fit_grid=grid)
+                except Problem:
+                    pass  # best effort; keep keys and width-aware text working
             columns = max(0, width - 1)  # don't wrap through the bottom-right cell
             page = max(0, height - 2)  # pinned title and one footer
             screen.erase()
             if expanded and snap:
                 layout = (wide, columns)
                 if snap is not last_snap or processes is not last_processes or layout != last_layout:
-                    rows, headings = overview(snap, processes, wide, columns)
+                    rows, headings = overview(snap, processes, wide, columns, tables=tables)
                     bold = set(headings.values())
                     last_snap, last_processes, last_layout = snap, processes, layout
                 # Keep a jump at its heading across resizes and pending process
@@ -130,18 +158,18 @@ def interactive(screen, repo, ctx, refresh=DEFAULT_REFRESH):
                     summary = [summary[0], 'Snapshot unavailable', error, 'r retry · m new mark · q close']
                 elif snap:
                     hint = '↵ details'
-                    if not summary[3]:
+                    if not summary[3] and cells(hint) <= columns:
                         summary[3] = hint
-                    elif columns >= len(hint) + 6:
-                        summary[0] = clip(clean(summary[0]), columns - len(hint) - 2) + '  ' + hint
+                    elif cells(clean(summary[0])) + 2 + cells(hint) <= columns:
+                        summary[0] += '  ' + hint  # never sacrifice repo/branch text for a hint
                 if notice:
                     summary[3] = notice
                 for i, row in enumerate(summary):
                     draw(i, row, curses.A_BOLD if i == 1 else curses.A_NORMAL)
             screen.refresh()
-            # When idle, block for a key/resize or the next scheduled read. Only
-            # wake early to collect an outstanding worker's result.
-            due = min(next_scan if scan is None else math.inf,
+            # Block until input, a scheduled read, or the pending geometry fit.
+            # Only use the short worker timeout while work is in flight.
+            due = min(fit_due, next_scan if scan is None else math.inf,
                       next_proc if expanded and proc is None else math.inf)
             wait = max(0.0, due - time.monotonic())
             if scan or proc:
@@ -155,8 +183,11 @@ def interactive(screen, repo, ctx, refresh=DEFAULT_REFRESH):
                 break
             if k in (10, 13, curses.KEY_ENTER, ord('e'), 27):
                 try:
-                    ctx.resize(not expanded)
+                    request = fit_request(not expanded)
+                    ctx.resize(not expanded, columns=request[1])
                     expanded = not expanded
+                    last_fit = request
+                    fit_due = math.inf  # explicit toggle just measured the current origin
                     next_proc = offset = 0
                     processes = anchor = None
                 except Problem as exc:

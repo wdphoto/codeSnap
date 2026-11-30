@@ -2,6 +2,12 @@
 
 Notable changes to codeSnap are recorded here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- The compact Rex snapshot stays centered at 44 columns by four text rows where space allows. Enter expands it vertically, keeping the same width unless a breakdown table needs more room for its numbers (up to 52 columns). Scrolling and long paths don't stretch the card. Both views fit inside smaller panes and recover when space returns; tight layouts shorten labels rather than cutting through counts or Git hashes.
+
 ## v0.0.2 - 2026-11-29
 
 ### Added

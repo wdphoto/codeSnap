@@ -18,29 +18,35 @@ local function leaf_rect(node, block_id)
   end
 end
 
-local function centered_bounds(window, origin, width, height)
-  for _, layer in ipairs(window.layers or {}) do
-    local rect = leaf_rect(layer.layout, origin)
-    if rect then
-      -- Taking focus keeps tiled zoom behind the card, but unzooms a floating
-      -- origin. Its layout rect is already where it will appear after opening.
-      if origin == window.tiled_zoomed_block_id then
-        rect = {0, 0, 1, 1}
+local function locate(view, origin)
+  for _, window in ipairs(view.windows or {}) do
+    for _, layer in ipairs(window.layers or {}) do
+      local rect = leaf_rect(layer.layout, origin)
+      if rect then
+        -- Tiled zoom stays behind the card. A zoomed floating origin unzooms
+        -- when the card takes focus: use its layout rect, not its zoomed grid.
+        if origin == window.tiled_zoomed_block_id then rect = {0, 0, 1, 1} end
+        return window, rect
       end
-      local w, h = math.min(width, rect[3]), math.min(height, rect[4])
-      return {rect[1] + (rect[3] - w)/2, rect[2] + (rect[4] - h)/2, w, h}
     end
   end
+  error("The originating terminal is not in a window", 0)
 end
 
-local function locate(view, origin)
-  -- One session snapshot supplies both the owning window and the origin's rect.
-  -- The focused pane can change during an action; always follow the invoking ID.
-  for _, window in ipairs(view.windows or {}) do
-    local bounds = centered_bounds(window, origin, 0.36, 0.25)
-    if bounds then return window, bounds end
+local function opening_bounds(ctx, window, rect)
+  local width, height = 0.36, 0.25  -- fallback until an owner supplies a grid
+  if ctx.client_id and
+      (window.zoomed_block_id ~= ctx.block_id or window.tiled_zoomed_block_id == ctx.block_id) then
+    local grid = rex.block.call("com.superlogical.terminal", "size", {session_id=ctx.session_id, block_id=ctx.block_id})
+    if grid and grid.owner == ctx.client_id and grid.columns and grid.columns > 0 and grid.rows and grid.rows > 0 then
+      -- Match CARD_GRID + FRAME in codesnap/rex.py. Neither axis is a
+      -- percentage floor. Python can trim the estimate once the popup exists.
+      width = rect[3] * (44 + 2) / grid.columns
+      height = rect[4] * (4 + 4) / grid.rows
+    end
   end
-  error("The originating terminal is not in a window", 0)
+  local w, h = math.min(width, rect[3]), math.min(height, rect[4])
+  return {rect[1] + (rect[3] - w)/2, rect[2] + (rect[4] - h)/2, w, h}
 end
 
 rex.action{
@@ -52,7 +58,7 @@ rex.action{
     end
     local sid, origin = ctx.session_id, ctx.block_id
     if not sid or not origin then error("Invoke codeSnap from the intended terminal", 0) end
-    local w, bounds = locate(checked(rex.session.view{session_id=sid}), origin)
+    local w, rect = locate(checked(rex.session.view{session_id=sid}), origin)
     local wid = w.window_id
     local key = sid .. "/" .. wid
     local prev, other = owned[key], nil
@@ -91,7 +97,7 @@ rex.action{
       table.insert(command, string.format("%d", args.refresh))
     end
     local result = checked(rex.session.new_layer{
-      session_id=sid, window_id=wid, bounds=bounds, focus=true,
+      session_id=sid, window_id=wid, bounds=opening_bounds(ctx, w, rect), focus=true,
       layout={block={flavor=SHELL, label=LABEL, options={
         shell="none", cwd=path, command=command,
         exit={on_completion=true, quick_exit_threshold_ms=0}

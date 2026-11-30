@@ -1,14 +1,18 @@
 """Scope all calls to the originating Rex session. Never enumerate host processes."""
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
 import time
 
 from .scope import Problem
+from .views import CARD_COLUMNS
 
-CARD_SIZE = (.36, .25)  # also used for the initial new_layer in rex/codesnap.lua
-DETAIL_SIZE = (.75, .82)
+CARD_GRID = (CARD_COLUMNS, 4)  # actual PTY columns (including the reserved last cell) and rows
+CARD_FALLBACK = (.36, .25)  # no size-owning client to measure
+DETAIL_HEIGHT = .82
+FRAME = (2, 4)  # initial allowance for float padding/header; see opening_bounds in Lua
 LABEL = 'codeSnap'
 TERMINAL = 'com.superlogical.terminal'
 
@@ -37,19 +41,51 @@ def leaf_rect(node, block_id):
     return None
 
 
-def centered_bounds(window, origin, size):
-    """Resize within the origin's current rect. The Lua action handles initial placement."""
+def origin_rect(window, origin):
+    """The visible rect of the invoking block, not the pane that now has focus."""
     if not origin:
         raise Problem('Reload the codeSnap action and reopen: no originating block ID')
     for layer in window.get('layers', []):
         rect = leaf_rect(layer.get('layout'), origin)
         if rect:
-            x, y, w, h = rect
             if origin in (window.get('tiled_zoomed_block_id'), window.get('zoomed_block_id')):
-                x, y, w, h = 0, 0, 1, 1
-            width, height = min(w, size[0]), min(h, size[1])
-            return [x + (w - width)/2, y + (h - height)/2, width, height]
+                return (0, 0, 1, 1)
+            return tuple(rect)
     raise Problem('Not resizing: originating block left this window')
+
+
+def cell_span(span, capacity, target, frame, current, actual):
+    """Estimate from the origin; near the target, trim the measured cell error."""
+    step = span / capacity  # one popup cell, in window-relative coordinates
+    estimate = min(span, (target + frame) * step)
+    if actual is not None and (abs(actual - target) <= frame or math.isclose(current, estimate, abs_tol=1e-6)):
+        # When shrinking, account for the origin's own chrome so a one-row
+        # reduction doesn't overshoot and hide the fourth line.
+        unit = span / (capacity + frame) if actual > target else step
+        trimmed = current + (target - actual) * unit
+        if actual < target:
+            trimmed = max(estimate, trimmed)  # a squeezed PTY can bottom out at one cell
+        # A queued paint can report the right cell count for the previous bounds.
+        # Keep an already-correct axis only if it also fits the origin estimate.
+        if trimmed > 0 and abs(trimmed - estimate) <= (2 * frame + 1) * step:
+            return min(span, trimmed)
+    return estimate
+
+
+def same_bounds(left, right):
+    return all(math.isclose(a, b, abs_tol=1e-6) for a, b in zip(left, right))
+
+
+def fitted_bounds(rect, expanded, columns, capacity, current, applied):
+    x, y, w, h = rect
+    # Without a shared size owner, expand vertically at the card's existing width.
+    width, height = (current[2], DETAIL_HEIGHT) if expanded else CARD_FALLBACK
+    if capacity:
+        width = cell_span(w, capacity[0], columns, FRAME[0], current[2], applied[0])
+        if not expanded:
+            height = cell_span(h, capacity[1], CARD_GRID[1], FRAME[1], current[3], applied[1])
+    width, height = min(w, width), min(h, height)
+    return [x + (w - width)/2, y + (h - height)/2, width, height]
 
 
 class Context:
@@ -58,6 +94,7 @@ class Context:
         self.block = block or os.getenv('REX_BLOCK')  # the helper's own block
         self.origin = origin  # the invoking block, independent of keyboard focus
         self.call, self.hosted = call, hosted
+        self._layer_id = self._last_fit = self._refine = None
 
     def resolve(self):
         if self.session and self.window:
@@ -79,19 +116,91 @@ class Context:
                     return view['windows'] if session_wide else [window]
         raise Problem('Originating window left this session')
 
-    def resize(self, expanded):
+    def _measurement(self, expanded, observed):
+        """Applied popup grid and independent origin capacity in the same cell units."""
+        def grid(block):
+            value = self.call('block', 'call', '-s', self.session, '-b', block, 'size')
+            return value if isinstance(value, dict) else {}
+
+        if not self.origin or not self.block:
+            return None
+        try:
+            origin = grid(self.origin)
+            if not origin.get('owner') or not origin.get('columns'):
+                return None  # e.g. headless Rex: the default PTY size isn't a visible pane
+            popup = grid(self.block)
+        except Problem:
+            return None
+        if origin['owner'] != popup.get('owner'):
+            return None
+        axes = [('columns', 'cell_width_px')]
+        if not expanded:
+            axes.append(('rows', 'cell_height_px'))
+        capacity, applied = [], []
+        for key, metric in axes:
+            size, visible = origin.get(key), popup.get(key)
+            if not size or not visible:
+                return None
+            if origin.get(metric) and popup.get(metric):
+                size *= origin[metric] / popup[metric]
+            capacity.append(size)
+            applied.append(visible)
+        if observed is not None and tuple(applied) != observed:
+            return None
+        return origin['owner'], tuple(capacity), tuple(applied)
+
+    def resize(self, expanded, *, columns=CARD_GRID[0], fit_grid=None):
+        """Fit the target grid; passive overview adjustments only change width."""
         if not self.hosted:
             return  # standalone terminal: only change the rendering
+        self.resolve()
+        owner, capacity, applied = self._measurement(expanded, fit_grid) or (None, None, None)
+        passive = fit_grid is not None
+        if passive and not capacity:
+            return  # don't replace a good layout with a guess
+        # Validate placement *after* the reads, immediately before any layer write.
         window, = self.windows()
+        rect = origin_rect(window, self.origin)
         for layer in window.get('layers', []):
             blocks = layer.get('blocks', [])
             if (layer.get('kind') == 'floating' and len(blocks) == 1
-                    and blocks[0].get('block_id') == self.block and blocks[0].get('label') == LABEL):
-                bounds = centered_bounds(window, self.origin, DETAIL_SIZE if expanded else CARD_SIZE)
-                self.call('api', 'call', '-s', self.session, 'session.resize_layer',
-                          json.dumps({'layer_id': layer['layer_id'], 'bounds': bounds}))
+                    and blocks[0].get('block_id') == self.block and blocks[0].get('label') == LABEL
+                    and self._layer_id in (None, layer['layer_id'])):
+                self._layer_id = layer['layer_id']
+                break
+        else:
+            raise Problem('Not resizing: this is not the original single-block codeSnap layer')
+
+        signature = (expanded, columns, rect, owner, capacity)
+        current = layer['bounds']
+        echo = passive and signature == self._last_fit
+        if passive and (layer.get('state') == 'minimized' or window.get('zoomed_block_id') == self.block):
+            return
+        if echo:
+            # At most one trim when the last fitted bounds report a NEW grid.
+            # A manual move, delayed old grid or client minimum isn't a reason
+            # to keep issuing resizes on an unchanged origin.
+            if not self._refine or not same_bounds(current, self._refine[0]) or applied == self._refine[1]:
                 return
-        raise Problem('Not resizing: this is not the original single-block codeSnap layer')
+        self._refine = None
+        measured = applied
+        if not passive and capacity:
+            # Keep a matching width across Enter without a one-cell jitter. When the target
+            # changes, estimate afresh: a fast second Enter can beat the first client repaint.
+            previous_columns = self._last_fit[1] if self._last_fit else CARD_GRID[0]
+            measured = (columns if previous_columns == columns == applied[0] else None, None)
+        bounds = fitted_bounds(rect, expanded, columns, capacity, current, measured)
+        if passive and expanded:
+            if current[1] < rect[1] - 1e-6 or current[1] + current[3] > rect[1] + rect[3] + 1e-6:
+                return
+            bounds[1], bounds[3] = current[1], current[3]  # overview's y/height are not auto-fitted
+        if not same_bounds(current, bounds):
+            self.call('api', 'call', '-s', self.session, 'session.resize_layer',
+                      json.dumps({'layer_id': self._layer_id, 'bounds': bounds}))
+            current = bounds
+        if capacity and not echo:
+            self._refine = (tuple(current), applied)
+        self._last_fit = signature
 
     def _pane_rows(self, bid, label):
         def read(method):

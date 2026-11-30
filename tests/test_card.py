@@ -14,7 +14,7 @@ from codesnap.repo import Worktree
 from codesnap.scope import Problem
 from codesnap.rex import Context, LABEL, TERMINAL
 from codesnap.ui import interactive
-from codesnap.views import card, cells, clean, report, size_table
+from codesnap.views import SizeTable, breakdown_tables, card, cells, clean, overview_columns, report
 
 
 class RepoTests(WorktreeCase):
@@ -124,18 +124,25 @@ class RexTests(unittest.TestCase):
     def setUp(self):
         def b(id, name, creator=TERMINAL):return {'block_id':id,'label':name,'creator_name':creator}
         self.calls=[]
+        self.grids = {}
         self.view={'session_id':'s', 'windows':[
             {'window_id':'w','label':'app','layers':[{'kind':'tiled','blocks':[b('b','agent'),b('fs','files','fs')]},{'kind':'floating','layer_id':'l','blocks':[b('own',LABEL)]}]},
             {'window_id':'other','label':'logs','layers':[{'kind':'tiled','blocks':[b('z','server')]}]}]}
         def call(*a):
             self.calls.append(a)
             if 'session.view' in a:return self.view
-            if 'session.resize_layer' in a:return {}
+            if 'session.resize_layer' in a:
+                self.layer['bounds'] = json.loads(a[-1])['bounds']
+                return {}
             self.assertIn('s',a); self.assertIn('-b',a)
+            if a[-1] == 'size':
+                return self.grids.get(a[a.index('-b')+1], {'owner': None, 'columns': 80})
             if a[-1]=='process':return {'foreground':{'pid':20,'name':'pi'},'ancestors':[{'pid':10,'name':'sh'}],'child':{'pid':10,'name':'sh'}}
             if a[-1]=='ports':return {'status':'partial','ports':[{'pid':36,'port':3000}], 'processes':[{'pid':36,'name':'node'}]}
             self.fail(a)
         self.window = self.view['windows'][0]
+        self.layer = self.window['layers'][1]
+        self.layer['bounds'] = [.57, .375, .36, .25]
         self.window['layers'][0]['layout'] = {'split': {
             'before': {'block_id': 'fs', 'rect': [0, 0, .5, 1]},
             'after': {'block_id': 'b', 'rect': [.5, 0, .5, 1]},
@@ -147,8 +154,16 @@ class RexTests(unittest.TestCase):
         self.assertEqual([a[a.index('-b')+1] for a in self.calls if '-b' in a],['b','b']);self.assertTrue(any('partial' in r for r in x))
         self.calls.clear(); y=self.ctx.processes(True);self.assertTrue(any('logs / server' in r for r in y));self.assertFalse(any('fs' in a or 'own' in a for a in self.calls))
 
-    def assert_resize(self, expanded, expected):
-        self.ctx.resize(expanded)
+    def own_grids(self, origin, popup):
+        self.grids = {bid: dict(owner='mac', columns=c, rows=r)
+                      for bid, (c, r) in [('b', origin), ('own', popup)]}
+
+    def assert_centered_size(self, width, height):
+        for actual, want in zip(self.layer['bounds'], [(1-width)/2, (1-height)/2, width, height]):
+            self.assertAlmostEqual(actual, want)
+
+    def assert_resize(self, expanded, expected, **kwargs):
+        self.ctx.resize(expanded, **kwargs)
         args = self.calls[-1]
         self.assertEqual(args[:-1], ('api', 'call', '-s', 's', 'session.resize_layer'))
         request = json.loads(args[-1])
@@ -158,12 +173,144 @@ class RexTests(unittest.TestCase):
             self.assertAlmostEqual(actual, want)
 
     def test_resize_centers_on_origin_not_popup_focus(self):
+        # No size-owning client: Enter retains the compact width, even in a zoomed pane.
         self.window['focused_block_id'] = 'own'
-        self.assert_resize(True, [.5, .09, .5, .82])
+        self.layer['bounds'] = [.6, .375, .3, .25]
+        self.assert_resize(True, [.6, .09, .3, .82], columns=52)
         self.assert_resize(False, [.57, .375, .36, .25])
         self.window['tiled_zoomed_block_id'] = 'b'
-        self.assert_resize(True, [.125, .09, .75, .82])
+        self.assert_resize(True, [.32, .09, .36, .82])
         self.assert_resize(False, [.32, .375, .36, .25])
+
+    def test_compact_fits_both_axes_without_growing_with_the_pane(self):
+        self.window['tiled_zoomed_block_id'] = 'b'
+        self.layer['bounds'] = [.32, .375, .36, .25]
+        for origin, popup, expected in [
+            ((160, 60), (55, 11), (46/160, 8/60)),
+            ((320, 120), (90, 12), (46/320, 8/120)),
+            ((320, 60), (44, 1), (46/320, 8/60)),   # height alone changed
+            ((21, 3), (1, 1), (1, 1)),               # both axes capped
+            ((160, 60), (160, 60), (46/160, 8/60)),
+        ]:
+            self.own_grids(origin, popup)
+            self.ctx.resize(False, fit_grid=popup)
+            self.assert_centered_size(*expected)
+        self.calls.clear()
+        self.own_grids((160, 60), (44, 4))
+        self.ctx.resize(False, fit_grid=(44, 4))
+        self.assertFalse(any('session.resize_layer' in a for a in self.calls))
+
+    def test_fractional_trim_is_bounded_even_if_client_enforces_a_minimum(self):
+        self.window['tiled_zoomed_block_id'] = 'b'
+        self.own_grids((100, 40), (80, 30))
+        self.ctx.resize(False)  # coarse estimate on collapse
+        self.assert_centered_size(.46, .2)
+        self.calls.clear()
+        for applied in [(46, 8), (45, 6), (45, 6)]:
+            self.own_grids((100, 40), applied)
+            self.ctx.resize(False, fit_grid=applied)
+        self.assertLess(self.layer['bounds'][2], .46)
+        self.assertLess(self.layer['bounds'][3], .2)
+        self.assertEqual(sum('session.resize_layer' in a for a in self.calls), 1)
+
+    def test_late_pty_paint_can_fit_once_but_does_not_undo_a_manual_move(self):
+        self.window['tiled_zoomed_block_id'] = 'b'
+        self.layer['bounds'] = [.27, .4, .46, .2]
+        self.own_grids((100, 40), (44, 4))
+        self.ctx.resize(False, fit_grid=(44, 4))  # no write: stale grid already looked correct
+        self.own_grids((100, 40), (46, 8))
+        self.ctx.resize(False, fit_grid=(46, 8))
+        self.assertLess(self.layer['bounds'][3], .2)
+        self.ctx.resize(False)  # a new explicit fit allows a trim only at its own bounds
+        self.layer['bounds'] = [0, 0, .7, .5]
+        self.calls.clear()
+        self.own_grids((100, 40), (70, 20))
+        self.ctx.resize(False, fit_grid=(70, 20))
+        self.assertFalse(any('session.resize_layer' in a for a in self.calls))
+
+    def test_measured_views_in_split_and_zoom_with_different_cell_metrics(self):
+        leaf = self.window['layers'][0]['layout']['split']['after']
+        leaf['rect'] = [.5, .5, .5, .5]
+        self.own_grids((124, 80), (20, 10))
+        self.grids['b'].update(cell_width_px=8, cell_height_px=16)
+        self.grids['own'].update(cell_width_px=16, cell_height_px=32)
+        self.assert_resize(False, [.75 - 11.5/62, .70, 23/62, .1])
+        self.assert_resize(True, [.75 - 13.25/62, .5, 26.5/62, .5], columns=51)
+        self.own_grids((21, 5), (21, 4))
+        self.ctx.resize(False)
+        self.assertEqual(self.layer['bounds'], [.5, .5, .5, .5])
+        self.window['tiled_zoomed_block_id'] = 'b'
+        self.own_grids((62, 40), (21, 4))
+        self.assert_resize(True, [(1-46/62)/2, .09, 46/62, .82])
+
+    def test_overview_passive_fit_still_leaves_vertical_geometry_alone(self):
+        self.window['tiled_zoomed_block_id'] = 'b'
+        self.layer['bounds'] = [.125, .2, .75, .4]
+        self.own_grids((62, 40), (46, 12))
+        self.ctx.resize(True, columns=51, fit_grid=(46,))
+        x, y, w, h = self.layer['bounds']
+        self.assertAlmostEqual(w, 53/62)
+        self.assertAlmostEqual(x, (1-w)/2)
+        self.assertEqual((y, h), (.2, .4))
+
+    def test_new_overview_target_refits_an_unchanged_pane_but_ignores_its_echo(self):
+        self.window['tiled_zoomed_block_id'] = 'b'
+        self.layer['bounds'] = [.27, .09, .46, .82]
+        self.own_grids((100, 40), (44, 31))
+        self.ctx.resize(True, columns=44, fit_grid=(44,))
+        self.ctx.resize(True, columns=51, fit_grid=(44,))  # new table widths, same pane and PTY
+        self.assert_centered_size(.53, .82)
+        self.own_grids((100, 40), (52, 31))
+        self.ctx.resize(True, columns=51, fit_grid=(52,))  # one client-rounding trim
+        self.assert_centered_size(.53 - 1/102, .82)
+        self.calls.clear()
+        self.own_grids((100, 40), (51, 31))
+        self.ctx.resize(True, columns=51, fit_grid=(51,))
+        self.assertFalse(any('session.resize_layer' in a for a in self.calls))
+
+    def test_second_enter_before_terminal_repaint_still_collapses(self):
+        self.window['tiled_zoomed_block_id'] = 'b'
+        self.layer['bounds'] = [.27, .4, .46, .2]
+        self.own_grids((100, 40), (44, 4))
+        self.ctx.resize(True, columns=47)
+        self.ctx.resize(False)  # Rex still reports four rows for a now-tall float
+        self.assert_centered_size(.46, .2)
+
+    def test_unowned_stale_or_mismatched_grid_is_not_a_passive_resize(self):
+        for owner, size, observed in [(None, (80, 40), (20, 10)), ('other', (62, 40), (20, 10)),
+                                      ('mac', (0, 40), (20, 10)), ('mac', (62, 0), (20, 10)),
+                                      ('mac', (62, 40), (18, 10)), ('mac', (62, 40), (20, 9))]:
+            self.own_grids(size, (20, 10))
+            self.grids['b']['owner'] = owner
+            self.ctx.resize(False, fit_grid=observed)
+        self.assertFalse(any('session.resize_layer' in a for a in self.calls))
+        self.grids.clear()  # explicit Enter still works with no client to measure
+        self.assert_resize(True, [.57, .09, .36, .82])
+
+    def test_passive_fit_refuses_minimized_shared_or_replaced_layer(self):
+        self.own_grids((29, 40), (20, 10))
+        self.layer['state'] = 'minimized'
+        self.ctx.resize(False, fit_grid=(20, 10))
+        self.layer['state'] = 'normal'
+        self.layer['blocks'].append({'block_id': 'guest', 'label': 'another pane'})
+        with self.assertRaises(Problem):
+            self.ctx.resize(False, fit_grid=(20, 10))
+        self.layer['blocks'].pop()
+        self.layer['layer_id'] = 'different'
+        with self.assertRaises(Problem):
+            self.ctx.resize(False, fit_grid=(20, 10))
+        self.assertFalse(any('session.resize_layer' in a for a in self.calls))
+
+    def test_missing_size_method_skips_passive_fit_and_allows_explicit_toggle(self):
+        call_rex = self.ctx.call
+        def no_size(*args):
+            if args[-1] == 'size':
+                raise Problem('unavailable')
+            return call_rex(*args)
+        self.ctx.call = no_size
+        self.ctx.resize(False, fit_grid=(20, 10))
+        self.assertFalse(self.calls)
+        self.assert_resize(True, [.57, .09, .36, .82])
 
     def test_resize_does_not_guess_when_origin_moves_to_another_window(self):
         self.ctx.origin = 'z'
@@ -179,12 +326,14 @@ class RexTests(unittest.TestCase):
 
 
 class RefreshTests(unittest.TestCase):
-    def drive(self, events, *interval, snapshot=None, size=(12, 80)):
+    def drive(self, events, *interval, snapshot=None, size=(12, 80), hosted=False, snapshots=None, early_input=False):
         # Ready futures and a simulated curses clock: test a minute of idle time
         # without sleeping or depending on the speed of Git/the terminal.
         repo, ctx, screen = Mock(), Mock(), Mock()
+        ctx.hosted = hosted
         repo.root = Path('/demo')
         repo.snapshot.return_value = snapshot or dict(repo='demo', git=False, project=Overview(), packages={}, issues=[], deps_changed=[])
+        repo.snapshot.side_effect = snapshots
         ctx.processes.return_value = ['pane process']
         screen.getmaxyx.return_value = size
         frame = {}
@@ -198,12 +347,15 @@ class RefreshTests(unittest.TestCase):
         def key():
             nonlocal clock
             ms = screen.timeout.call_args.args[0]
-            if 0 < ms <= 141:  # awaiting completion of submitted work
+            if 0 < ms <= 141 and not (early_input and not waits):  # work/fit deadline; optionally type before first scan
                 clock += ms / 1000
                 return -1
             waits.append(ms)
             self.frames.append('\n'.join(frame[y] for y in sorted(frame)))
             event = next(events)
+            if isinstance(event, tuple):  # deliver the new PTY geometry with KEY_RESIZE
+                screen.getmaxyx.return_value = event
+                return curses.KEY_RESIZE
             if event is None:  # let a scheduled deadline elapse
                 self.assertGreater(ms, 0)
                 clock += ms / 1000
@@ -245,7 +397,7 @@ class RefreshTests(unittest.TestCase):
         # The whole report fits. Neither Tab nor a scroll shortcut replaces any content.
         self.assertEqual(expanded, after_tab)
         self.assertEqual(expanded, after_jump)
-        self.assertEqual(ctx.resize.call_args_list, [call(True), call(False)])
+        self.assertEqual(ctx.resize.call_args_list, [call(True, columns=44), call(False, columns=44)])
         ctx.processes.assert_called_once_with(False)
 
     def test_scrolling_crosses_headings_in_one_buffer(self):
@@ -269,13 +421,107 @@ class RefreshTests(unittest.TestCase):
     def test_narrow_table_keeps_names_and_loc_in_view(self):
         name = '資料' * 10
         groups = {name: Size(2345, 234, 2)}
-        header, row = size_table('Folder', groups.items(), 2345, 18)
+        table = SizeTable('Folder', groups.items(), 2345)
+        header, row = table.render(18)
         self.assertEqual(header.split(), ['Folder', 'LOC'])
         self.assertTrue(row.startswith('資料') and row.endswith('2,345'))
         self.assertLessEqual(cells(row), 18)
-        full_header, full_row = size_table('Folder', groups.items(), 2345, None)
+        full_header, full_row = table.render(None)
         self.assertIn(name, full_row)
         self.assertIn('%LOC', full_header)
+
+    def test_snapshot_drops_hint_before_name_and_never_clips_a_number(self):
+        n = Size(26, 15, 4)
+        snap = dict(repo='orchard', branch='main', git=True, project=Overview(total=n),
+                    initial=True, base='1234567', added=9, removed=2, new=1, modified=1,
+                    deleted=0, commits=0, issues=[], deps_changed=[], packages={})
+        self.drive([(4, 21), (4, 15), (4, 26), 'q'], 0, snapshot=snap, size=(4, 26))
+        wide, small, tiny, grown = self.frames
+        self.assertEqual(wide, grown)
+        self.assertIn('orchard / main  ↵ details', wide)
+        self.assertEqual(small.splitlines(), ['orchard / main', '26 LOC · 4 files', '+9 −2 vs 1234567', '1 new · 1 modified'])
+        self.assertEqual(tiny.splitlines(), ['orchard / main', '26 LOC 4 files', '+9 −2', '1 new · 1 mod'])
+        snap.update(added=1234567, modified=1000000, delta_partial=True)
+        n.lines = 12345678
+        snap['project'].issues.append('incomplete inventory')
+        _, size, delta, changed = card(snap, 10)
+        self.assertTrue(size.startswith('partial') and delta.startswith('partial'))
+        self.assertNotRegex(size + delta + changed, r'\d…')
+        self.assertIn('partial · +1,234,567 −2 lines · vs 1234567', card(snap))
+        self.assertEqual(list(SizeTable('Folder', [('深', n)], n.lines).render(8))[-1], 'Widen p…')
+
+    def test_snapshot_floor_keeps_long_identity_and_large_counts_before_hint(self):
+        snap = dict(repo='harvest-dashboard', branch='feature/harvest-summary', git=True,
+                    project=Overview(total=Size(1240000, 982000, 12048)), initial=True, base='1234567',
+                    added=12345, removed=6789, new=12, modified=34, deleted=5, commits=1)
+        self.drive([(4, 43), (4, 55), 'q'], 0, snapshot=snap, size=(4, 44))
+        exact, below, roomy = (frame.splitlines() for frame in self.frames)
+        self.assertEqual(exact, card(snap))  # 43 drawable cells, all four fields intact
+        self.assertIn('34 mod', below[3])
+        self.assertTrue(all(cells(row) <= 42 for row in below))
+        self.assertEqual(roomy, [exact[0] + '  ↵ details', *exact[1:]])
+
+    def test_only_compact_refits_on_height_change_then_sleeps_again(self):
+        events = [(4, 20), (6, 20), (6, 62), '\n', (8, 62), (8, 72), 'q']
+        _, ctx, waits = self.drive(events, 0, size=(4, 62), hosted=True)
+        self.assertEqual(ctx.resize.call_args_list, [call(False, columns=44, fit_grid=g) for g in
+                         ((62, 4), (20, 4), (20, 6), (62, 6))] + [call(True, columns=44), call(True, columns=44, fit_grid=(72,))])
+        self.assertEqual(waits, [-1]*len(events))
+
+    def test_overview_width_buys_numeric_columns_not_a_long_name_or_caption(self):
+        path = '資料' * 90 + '/'
+        for n, expected, metrics in [(Size(26, 15, 4), 44, 4), (Size(1240000, 982000, 12048), 52, 4),
+                                     (Size(124000000, 124000000, 1), 50, 3)]:
+            view = Overview(total=n, folders={'src/': n}, packages={path: n})
+            view.subfolders['src/'][path] = n  # one top folder, but still an actual table
+            tables = breakdown_tables(view)
+            self.assertEqual(overview_columns(tables), expected)
+            table = tables['Folder']
+            header, *body = table.render(expected - 1)  # final PTY cell is reserved
+            self.assertEqual(len(header.split()) - 2, metrics)  # "Folder tree", then numeric fields
+            self.assertTrue(all(cells(row) < expected for row in body))
+            if expected > 44:
+                self.assertLess(len(next(table.render(expected - 2)).split()), len(header.split()))
+            self.assertIn(path, ''.join(table.render(None)))  # no change to full-width print
+            view.subfolders.clear()  # both sections are now single-group captions
+            self.assertEqual(overview_columns(breakdown_tables(view)), 44)
+
+    def test_expanded_target_tracks_new_data_not_scroll_scope_or_same_size_refresh(self):
+        def snapshot(n):
+            project = Overview(total=n, folders={'(root files)': n, 'src/': Size()})
+            return dict(repo='r'*100, git=False, project=project, packages={'p'*200: {}}, issues=[], deps_changed=[])
+        n = Size(1240000, 982000, 12048)
+        scans = [snapshot(n), snapshot(n), snapshot(Size(26, 15, 4))]
+        events = ['\n', curses.KEY_NPAGE, 'd', 's', 'r', 'p', 'r', '\x1b', 'q']
+        _, ctx, waits = self.drive(events, 0, hosted=True, size=(12, 44), snapshots=scans, early_input=True)
+        self.assertEqual(ctx.resize.call_args_list, [call(True, columns=44),  # Enter before the first scan
+                         call(True, columns=51, fit_grid=(44,)), call(True, columns=44, fit_grid=(44,)),
+                         call(False, columns=44)])
+        self.assertEqual(waits[1:], [-1]*(len(events)-1))  # no geometry poll at rest
+
+    def test_width_only_resize_keeps_one_scroll_buffer_and_sleeps_again(self):
+        n = Size(26, 15, 4)
+        snap = dict(repo='orchard', branch='main', git=True, project=Overview(total=n),
+                    initial=True, base='1234567', added=9, removed=2, new=1, modified=1,
+                    deleted=0, commits=0, issues=[], deps_changed=[],
+                    packages={f'{i:02}/package.json': {} for i in range(12)})
+        # Hold rows fixed. Scroll one row past a heading so recovery cannot just
+        # rebuild the overview at the top or jump back to that heading.
+        wide, narrow = (8, 52), (8, 23)
+        repo, ctx, waits = self.drive([narrow, wide, '\n', 'd', curses.KEY_DOWN,
+                                       narrow, wide, '\x1b', 'q'], 0, snapshot=snap, size=wide)
+        start, small, grown, _, _, scrolled, squeezed, restored, collapsed = self.frames
+        self.assertEqual(len(small.splitlines()), 4)
+        self.assertIn('26 LOC', small)
+        self.assertEqual(start, grown)
+        self.assertEqual(start, collapsed)
+        self.assertEqual(scrolled, restored)
+        self.assertIn('00/package.json', squeezed.splitlines()[1])
+        self.assertIn('↑↓ scroll', squeezed.splitlines()[-1])
+        self.assertTrue(all(cells(row) < narrow[1] for row in squeezed.splitlines()))
+        self.assertEqual(waits, [-1] * 9)  # no idle wakeups with refresh=0
+        repo.snapshot.assert_called_once()
+        ctx.processes.assert_called_once_with(False)
 
     def test_plain_mark_keeps_current_size_without_an_extra_scan(self):
         repo, _, _ = self.drive(['m', 'q'], 0)

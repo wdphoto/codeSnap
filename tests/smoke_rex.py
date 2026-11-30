@@ -32,9 +32,9 @@ def main():
         env.update(HOME=str(home), XDG_STATE_HOME=str(tmp/'state'), XDG_CONFIG_HOME=str(tmp/'config'),
                    REX_SERVER=url, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
         config = tmp/'init.lua'; config.write_text('dofile(' + json.dumps(str(ROOT/'rex/option-s.lua')) + ')\n')
-        def cli(*a, check=True):
+        def cli(*a, check=True, timeout=6):
             return subprocess.run([REX,'--server',url,'--autostart=false',*a],env=env,
-                                  capture_output=True,text=True,check=check,timeout=6)
+                                  capture_output=True,text=True,check=check,timeout=timeout)
         def git(*a):
             subprocess.run(['git','-C',str(repo),'-c','user.name=Fixture','-c','user.email=fixture@localhost',*a],check=True,env=env)
         git('init','-q'); (repo/'base.py').write_text('a = 1\nb = 2\nc = 3\n')
@@ -106,7 +106,7 @@ def main():
 
                 bid, lid = open_card(refresh=1)
                 full_card = [.32, .375, .36, .25]
-                full_detail = [.125, .09, .75, .82]
+                full_detail = [.32, .09, .36, .82]  # no size-owning client: preserve compact width
                 assert at(full_card), own()['bounds']
                 assert len(wait_screen('+2 −0', '6 LOC · 5 src').strip().splitlines())==4
                 assert action(script=True).get('already_open')  # one-shot script cannot close a registered card
@@ -140,6 +140,20 @@ def main():
                 cli('focus', '-s', sid, origin)  # simulate clicking back to the invoking pane
                 shortcut_close()  # it can still close the expanded, now unfocused card
 
+                # Keep one client connected so size reports have an actual owner.
+                # The script changes PTY sizes; production Lua/Python alone write layer bounds.
+                instance = json.loads(cli('api', 'call', 'server.status').stdout)['instance_id']
+                garden = tmp/'garden'
+                src = garden/'src'/'quite a long component name'
+                src.mkdir(parents=True)
+                (src/'garden.py').write_text('x\n'*10000)
+                # Small language table fits in 44. The nested 10,000-LOC tree needs 47 for %LOC.
+                for project, expected in [(repo, 44), (garden, 47)]:
+                    fitted = cli('do', '-s', sid, '-b', origin, str(ROOT/'tests/probes/owned_width.lua'),
+                                 'origin='+origin, 'window='+wid, 'instance='+instance, 'path='+str(project),
+                                 'expected='+str(expected), '--json', timeout=24)
+                    assert json.loads(fitted.stdout)['closed'] and window()['focused_block_id'] == origin
+
                 # Leave the invoking block at bottom right in a nested split. The card
                 # must center on that leaf, not the window or the tiled layer's root.
                 for direction in ('left', 'above'):
@@ -153,7 +167,7 @@ def main():
                 wait_screen('+3 −0')
                 (repo/'new.js').write_text('one\ntwo\nthree\nfour\n')
                 press('r', '+4 −0')
-                press('enter', bounds=[.5,.5,.5,.5])
+                press('enter', bounds=[.57,.5,.36,.5])
                 press('escape', bounds=split_card)
                 quit_card()
 
@@ -189,7 +203,7 @@ def main():
                 wait_screen('+5 −0')
                 quit_card()
                 assert len(view()['windows'])==2 and window()['focused_block_id']==origin
-                print('PASS: Option+S closes the owned card (no minimized layer or helper), focused open, Enter expands and collapses without a click, focus returns on close, one-shot ownership, centered placement, project LOC vs delta, detail and process scopes.')
+                print('PASS: Option+S closes the owned card (no minimized layer or helper), focused open, Enter expands and collapses without a click, focus returns on close, one-shot ownership, steady 44x4 compact grid through width/height changes, 44- and 47-column overviews through pane caps and recovery, centered placement, project LOC vs delta, detail and process scopes.')
             except Exception as e:
                 if 'bid' in locals():print('Card screen:',cli('capture','-s',sid,'-b',bid,'--trim',check=False).stdout)
                 if isinstance(e,subprocess.CalledProcessError):print('CLI stderr:',e.stderr)
