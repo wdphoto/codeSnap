@@ -4,6 +4,10 @@ Notable changes to codeSnap are recorded here, following [Keep a Changelog](http
 
 ## Unreleased
 
+### Changed
+
+- The README demo shows Enter revealing the folder and language tables without widening the card in the example project.
+
 ### Fixed
 
 - The compact Rex snapshot stays centered at 44 columns by four text rows where space allows. Enter expands it vertically, keeping the same width unless a breakdown table needs more room for its numbers (up to 52 columns). Scrolling and long paths don't stretch the card. Both views fit inside smaller panes and recover when space returns; tight layouts shorten labels rather than cutting through counts or Git hashes.

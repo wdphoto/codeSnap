@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="595" viewBox="0 0 864 476" role="img" aria-labelledby="title desc">
   <title id="title">codeSnap over a Pi session in Rex</title>
-  <desc id="desc">Illustration of the orchard project in Rex. The floating codeSnap snapshot shows 26 lines in four files, nine added and two removed. The Pi conversation stays in place underneath it.</desc>
+  <desc id="desc">Over a Pi session in Rex, the four-line orchard snapshot shows 26 lines in four files, nine added and two removed. Enter reveals the folder and language tables at the same width; Enter collapses the card and Option+S returns to Pi.</desc>
   <style>.page { fill: #ffffff; } .pane { fill: #f5f6fa; } .rail { fill: #e5e8ef; } .bar { fill: #edf0f5; } .selection { fill: #d5dbe8; } .user { fill: #e6eaf5; } .toolbg { fill: #eaf0ed; } .tool { fill: #376a58; } .edge { fill: #c2c8d5; } .accent { fill: #71619e; } .card { fill: #fcfcff; } .ink { fill: #41465d; } .muted { fill: #59637a; } .shadow { fill: #283049; } .sub { fill: #313341; } .rule { fill: none; stroke: #c2c8d5; } .icon { fill: none; stroke: #59637a; } .card { stroke: #71619e; } @media (prefers-color-scheme: dark) { .page { fill: #0d1117; } .pane { fill: #282b39; } .rail { fill: #222531; } .bar { fill: #252835; } .selection { fill: #3b4054; } .user { fill: #34394d; } .toolbg { fill: #2c363b; } .tool { fill: #9cc8b3; } .edge { fill: #484e61; } .accent { fill: #b1a4dd; } .card { fill: #333748; } .ink { fill: #d3dbf2; } .muted { fill: #aab3c9; } .shadow { fill: #080a10; } .sub { fill: #373b4d; } .rule { fill: none; stroke: #484e61; } .icon { fill: none; stroke: #aab3c9; } .card { stroke: #b1a4dd; } }</style>
   <defs><clipPath id="workspace"><rect x="8" y="6" width="848" height="404" rx="10"/></clipPath></defs>
   <rect class="page" width="864" height="476"/>
@@ -55,18 +55,18 @@
   </g>
   <rect class="rule" x="8" y="6" width="848" height="404" rx="10"/>
 
-  <g id="codesnap-popup" transform="translate(297.0 149.0)" opacity="1">
-<rect class="shadow" x="0" y="4" width="406" height="156" rx="7" opacity=".16"/>
-<rect class="card" width="406" height="156" rx="7"/>
-<path class="rule" d="M1 24.5H405"/>
+  <g id="codesnap-popup" transform="translate(290.12 174.5)" opacity="1">
+<rect class="shadow" x="0" y="4" width="419.76" height="105.0" rx="7" opacity=".16"/>
+<rect class="card" width="419.76" height="105.0" rx="7"/>
+<path class="rule" d="M1 23.5H418.76"/>
 <text class="accent" x="13" y="17" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="13" font-weight="600">codeSnap</text>
-<text class="ink" x="20" y="58.72" font-family="Menlo, monospace" font-size="20.5" font-weight="400">orchard / main  ↵ details</text>
-<text class="ink" x="20" y="84.22" font-family="Menlo, monospace" font-size="20.5" font-weight="700">26 LOC · 15 src · 4 files</text>
-<text class="ink" x="20" y="109.72" font-family="Menlo, monospace" font-size="20.5" font-weight="400">+9 −2 lines · vs 2b302f3</text>
-<text class="ink" x="20" y="135.22" font-family="Menlo, monospace" font-size="20.5" font-weight="400">1 new · 1 modified</text>
+<text class="ink" x="11" y="42.00" font-family="Menlo, monospace" font-size="15" font-weight="400">orchard / main  ↵ details</text>
+<text class="ink" x="11" y="59.50" font-family="Menlo, monospace" font-size="15" font-weight="700">26 LOC · 15 src · 4 files</text>
+<text class="ink" x="11" y="77.00" font-family="Menlo, monospace" font-size="15" font-weight="400">+9 −2 lines · vs 2b302f3</text>
+<text class="ink" x="11" y="94.50" font-family="Menlo, monospace" font-size="15" font-weight="400">1 new · 1 modified</text>
 </g>
 
   <!-- Recorder-style subtitle, outside the Rex pane. -->
-  <rect class="sub" x="311.8" y="426" width="240.4" height="35" rx="8"/>
-  <text x="432" y="449" text-anchor="middle" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="17" fill="#fff"><tspan font-weight="700">⌥S</tspan>  ·  Open the snapshot</text>
+  <rect class="sub" x="268.8" y="426" width="326.4" height="35" rx="8"/>
+  <text x="432" y="449" text-anchor="middle" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="17" fill="#fff"><tspan font-weight="700">⌥S</tspan>  ·  Open the four-line snapshot</text>
 </svg>

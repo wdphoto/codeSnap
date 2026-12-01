@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="595" viewBox="0 0 864 476" role="img" aria-labelledby="title desc">
   <title id="title">codeSnap over a Pi session in Rex</title>
-  <desc id="desc">Illustration of the orchard project in Rex. The floating codeSnap snapshot shows 26 lines in four files, nine added and two removed. The Pi conversation stays in place underneath it.</desc>
+  <desc id="desc">Over a Pi session in Rex, the four-line orchard snapshot shows 26 lines in four files, nine added and two removed. Enter reveals the folder and language tables at the same width; Enter collapses the card and Option+S returns to Pi.</desc>
   <style>$palette</style>
   <defs><clipPath id="workspace"><rect x="8" y="6" width="848" height="404" rx="10"/></clipPath></defs>
   <rect class="page" width="864" height="476"/>

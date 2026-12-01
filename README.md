@@ -5,7 +5,7 @@ Press **⌥S** in [Rex](https://www.superlogical.com/rex) to see how big your cu
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="design/codesnap-still.svg">
   <source media="(prefers-color-scheme: dark)" srcset="design/codesnap-demo-dark.gif">
-  <img src="design/codesnap-demo.gif" alt="In Rex, Option+S opens codeSnap over a Pi session editing orchard: 26 lines, nine added and two removed. Enter expands the overview; Enter again collapses it. Option+S closes the card and returns to Pi.">
+  <img src="design/codesnap-demo.gif" alt="Option+S opens a four-line snapshot over Pi in Rex: orchard has 26 lines, nine added and two removed. Enter reveals the folder and language tables at the same 44-column width. Enter collapses the card; Option+S returns to Pi.">
 </picture>
 
 ## Requirements
